@@ -805,7 +805,7 @@ function renderPDVs(){
   const isAdmin = state.user.perfil === 'admin';
   const html = `
     <div class="toolbar">
-      <input id="pdvSearch" placeholder="Buscar por nome, cliente ou bairro..." class="grow" oninput="applyPDVFilter()">
+      <input id="pdvSearch" placeholder="Buscar por nome, código ou bairro..." class="grow" oninput="applyPDVFilter()">
       <select id="pdvStatusFilter" onchange="applyPDVFilter()">
         <option value="">Todos os status</option>
         <option value="good">Em dia</option>
@@ -858,7 +858,7 @@ function applyPDVFilter(){
   const q = (document.getElementById('pdvSearch').value||'').toLowerCase();
   const st = document.getElementById('pdvStatusFilter').value;
   const filtered = pdvs.filter(p=>{
-    const matchQ = !q || p.nome.toLowerCase().includes(q) || p.cliente.toLowerCase().includes(q) || p.bairro.toLowerCase().includes(q);
+    const matchQ = !q || p.nome.toLowerCase().includes(q) || (p.codigo||'').toLowerCase().includes(q) || p.bairro.toLowerCase().includes(q);
     const matchSt = !st || statusPDV(p).key === st;
     return matchQ && matchSt;
   });
