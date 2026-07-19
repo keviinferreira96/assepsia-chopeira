@@ -1111,43 +1111,43 @@ function renderSessionBox(){
   }
 }
 function checkin(pdvId){
-  const p = pdvs.find(x=>x.id===pdvId);
-  const statusEl = document.getElementById('gpsPreStatus');
-  if(!navigator.geolocation){
-    statusEl.textContent = 'Geolocalização não suportada neste navegador.'; statusEl.className='gps-status err'; return;
-  }
-  statusEl.textContent = 'Obtendo localização...'; statusEl.className='gps-status';
-  navigator.geolocation.getCurrentPosition(async pos=>{
-    const {latitude, longitude, accuracy} = pos.coords;
-    const dist = haversine(latitude, longitude, p.lat, p.lng);
-    const RAIO = 100; // metros — configurável
-    const dentroDoRaio = dist <= RAIO || state.user.perfil === 'admin';
-    if(!dentroDoRaio){
-      statusEl.textContent = `Você não está próximo do estabelecimento (${dist.toFixed(0)} m de distância).`;
-      statusEl.className = 'gps-status err';
-      toast('Check-in bloqueado: fora do raio permitido.', 'bad');
-      return;
+    const p = pdvs.find(x=>x.id===pdvId);
+    const statusEl = document.getElementById('gpsPreStatus');
+    if(!navigator.geolocation){
+          statusEl.textContent = 'Geolocalização não suportada neste navegador.'; statusEl.className='gps-status err'; return;
     }
-    statusEl.textContent = 'Registrando check-in...'; statusEl.className='gps-status';
-    const { data, error } = await sb.from('visitas').insert({
-      pdv_id: pdvId, tecnico_id: state.user.id, tecnico_nome: state.user.nome, data: todayISO(),
-      hora_inicio: new Date().toISOString().slice(11,19), lat_inicio: latitude, lng_inicio: longitude,
-      distancia_m: dist, tipo_servico: 'Sistema completo (linha + torneira)', status: 'em_andamento',
-    }).select().single();
-    if(error){ toast('Erro ao registrar check-in: '+error.message, 'bad'); return; }
-    state.activeVisita = {
-      dbId: data.id, pdvId, tecnico: state.user.nome, data: todayISO(),
-      inicioTs: Date.now(), inicio: nowBRTime(),
-      latInicio: latitude, lngInicio: longitude, distancia: dist, obs:'', fotos:[], status:'em_andamento',
-      tipoServico: 'Sistema completo (linha + torneira)',
-    };
-    logAudit('Iniciou atendimento em '+p.nome);
-    toast('Check-in registrado com sucesso.', 'good');
-    renderSessionBox();
-  }, err=>{
-    statusEl.textContent = 'Não foi possível obter sua localização. Verifique se o GPS está ativado.';
-    statusEl.className = 'gps-status err';
-  }, {enableHighAccuracy:true, timeout:10000});
+    statusEl.textContent = 'Obtendo localização...'; statusEl.className='gps-status';
+    navigator.geolocation.getCurrentPosition(async pos=>{
+          const {latitude, longitude, accuracy} = pos.coords;
+          statusEl.textContent = 'Registrando check-in...'; statusEl.className='gps-status';
+          const { data, error } = await sb.rpc('iniciar_visita', {
+                  p_pdv_id: pdvId, p_lat: latitude, p_lng: longitude, p_data: todayISO(),
+                  p_hora_inicio: new Date().toISOString().slice(11,19),
+                  p_tipo_servico: 'Sistema completo (linha + torneira)',
+          });
+          if(error){
+                  if(error.message && error.message.toLowerCase().includes('fora do raio')){
+                            statusEl.textContent = 'Você não está próximo do estabelecimento.';
+                            statusEl.className = 'gps-status err';
+                            toast('Check-in bloqueado: fora do raio permitido.', 'bad');
+                  } else {
+                            toast('Erro ao registrar check-in: '+error.message, 'bad');
+                  }
+                  return;
+          }
+          state.activeVisita = {
+                  dbId: data.id, pdvId, tecnico: state.user.nome, data: todayISO(),
+                  inicioTs: Date.now(), inicio: nowBRTime(),
+                  latInicio: latitude, lngInicio: longitude, distancia: data.distancia_m, obs:'', fotos:[], status:'em_andamento',
+                  tipoServico: 'Sistema completo (linha + torneira)',
+          };
+          logAudit('Iniciou atendimento em '+p.nome);
+          toast('Check-in registrado com sucesso.', 'good');
+          renderSessionBox();
+    }, err=>{
+          statusEl.textContent = 'Não foi possível obter sua localização. Verifique se o GPS está ativado.';
+          statusEl.className = 'gps-status err';
+    }, {enableHighAccuracy:true, timeout:10000});
 }
 async function attachPhotos(e){
   const files = Array.from(e.target.files || []);
@@ -1174,34 +1174,32 @@ function startLiveTimer(){
   state.timerHandle = setInterval(tick, 1000);
 }
 async function checkout(){
-  if(!navigator.geolocation){ toast('Geolocalização indisponível — não é possível encerrar.', 'bad'); return; }
-  navigator.geolocation.getCurrentPosition(async pos=>{
-    const v = state.activeVisita;
-    v.tipoServico = document.getElementById('tipoServicoField').value;
-    v.obs = document.getElementById('obsField').value;
-    v.fim = nowBRTime();
-    v.duracaoMin = Math.round((Date.now()-v.inicioTs)/60000);
-    const p = pdvs.find(x=>x.id===v.pdvId);
-    const proxima = addDays(v.data, p.periodicidade);
+    if(!navigator.geolocation){ toast('Geolocalização indisponível — não é possível encerrar.', 'bad'); return; }
+    navigator.geolocation.getCurrentPosition(async pos=>{
+          const v = state.activeVisita;
+          v.tipoServico = document.getElementById('tipoServicoField').value;
+          v.obs = document.getElementById('obsField').value;
+          v.fim = nowBRTime();
+          v.duracaoMin = Math.round((Date.now()-v.inicioTs)/60000);
+          const p = pdvs.find(x=>x.id===v.pdvId);
 
-    const { error } = await sb.from('visitas').update({
-      hora_fim: new Date().toISOString().slice(11,19), duracao_min: v.duracaoMin,
-      tipo_servico: v.tipoServico, observacoes: v.obs, fotos: v.fotos,
-      lat_fim: pos.coords.latitude, lng_fim: pos.coords.longitude, status: 'concluida',
-    }).eq('id', v.dbId);
-    if(error){ toast('Erro ao encerrar atendimento: '+error.message, 'bad'); return; }
-    // A atualização de ultima_assepsia/proxima_assepsia do PDV é feita automaticamente por um
-    // gatilho no banco (trg_atualiza_pdv_apos_visita) rodando com privilégio elevado — assim
-    // funciona tanto para admin quanto para técnico, sem precisar liberar a tabela pdvs para eles.
-    p.ultimaAssepsia = v.data; p.proximaAssepsia = proxima;
-    visitas.unshift({ id:v.dbId, pdvId:v.pdvId, tecnico:v.tecnico, data:v.data, inicio:v.inicio, fim:v.fim, duracaoMin:v.duracaoMin, tipoServico:v.tipoServico, obs:v.obs, fotos:v.fotos, status:'concluida' });
+          const { data, error } = await sb.rpc('encerrar_visita', {
+                  p_visita_id: v.dbId, p_hora_fim: new Date().toISOString().slice(11,19), p_duracao_min: v.duracaoMin,
+                  p_tipo_servico: v.tipoServico, p_observacoes: v.obs, p_fotos: v.fotos,
+                  p_lat_fim: pos.coords.latitude, p_lng_fim: pos.coords.longitude,
+          });
+          if(error){ toast('Erro ao encerrar atendimento: '+error.message, 'bad'); return; }
+          // A atualização de ultima_assepsia/proxima_assepsia do PDV agora é feita dentro da própria
+          // função segura encerrar_visita (SECURITY DEFINER), sem depender de um trigger separado.
+          p.ultimaAssepsia = v.data; p.proximaAssepsia = data.proxima_assepsia;
+          visitas.unshift({ id:v.dbId, pdvId:v.pdvId, tecnico:v.tecnico, data:v.data, inicio:v.inicio, fim:v.fim, duracaoMin:v.duracaoMin, tipoServico:v.tipoServico, obs:v.obs, fotos:v.fotos, status:'concluida' });
 
-    logAudit('Encerrou atendimento em '+p.nome+' ('+v.duracaoMin+' min)');
-    clearInterval(state.timerHandle);
-    state.activeVisita = null; selectedPDVId = null;
-    toast('Atendimento encerrado. Comprovante disponível em Relatórios.', 'good');
-    renderVisitas();
-  }, ()=>{ toast('Não foi possível confirmar sua localização de saída.', 'bad'); });
+          logAudit('Encerrou atendimento em '+p.nome+' ('+v.duracaoMin+' min)');
+          clearInterval(state.timerHandle);
+          state.activeVisita = null; selectedPDVId = null;
+          toast('Atendimento encerrado. Comprovante disponível em Relatórios.', 'good');
+          renderVisitas();
+    }, ()=>{ toast('Não foi possível confirmar sua localização de saída.', 'bad'); });
 }
 
 /* =========================================================
